@@ -10,13 +10,7 @@
 > - Source repository [LenovoLegionToolkit-Team/LenovoLegionToolkit]([https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit]) is archived
 > - Not officially affiliated with Lenovo or the LenovoLegionToolkit-Team
 
-#### Other language versions of this README file:
-* [简体中文版简介](README_zh-hans.md)
-* [日本語版のREADME](README_ja-JP.md)
-* [Русская версия README](README_ru-RU.md)
-* [Türkçe README](README_tr-TR.md)
 
----
 
 Lenovo Legion Toolkit (LLT) is a Windows desktop utility created for Lenovo gaming laptops that replaces Lenovo Vantage / Legion Zone / Legion Space.
 
