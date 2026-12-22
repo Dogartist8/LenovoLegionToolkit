@@ -1,0 +1,18 @@
+[package]
+name = "llt-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "llt-gui"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+llt-core = { path = "../llt-core" }
+
+[dependencies.windows]
+version = "0.61.3"
+features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"]

@@ -1,0 +1,68 @@
+name: Rust
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+  push:
+    paths: [ 'rust/**', '.github/workflows/rust.yml' ]
+  pull_request:
+    paths: [ 'rust/**', '.github/workflows/rust.yml' ]
+
+permissions:
+  contents: read
+
+jobs:
+  toolkit:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        ref: ${{ inputs.ref }}
+    - run: cargo fmt --all --check
+    - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+    - run: cargo test --workspace --locked
+    - run: cargo build --workspace --release --locked
+    - uses: actions/upload-artifact@v4
+      with:
+        name: llt-rust
+        path: |
+          rust/target/release/llt-rs.exe
+          rust/target/release/llt-gui.exe
+        if-no-files-found: error
+
+  keyboard-effects:
+    runs-on: windows-latest
+    env:
+      VCPKG_DEFAULT_TRIPLET: x64-windows-static
+      VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg/installed
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        ref: ${{ inputs.ref }}
+    # Use whatever vcpkg version upstream builds with, so updates need no change here.
+    - name: Read vcpkg version
+      id: vcpkg
+      shell: bash
+      run: |
+        commit=$(grep -m1 -oE "vcpkgCommitId: '[0-9a-f]{40}'" rust/L5P-Keyboard-RGB/.github/workflows/release-rust.yml | grep -oE '[0-9a-f]{40}')
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+    - uses: lukka/run-vcpkg@v11
+      with:
+        vcpkgGitCommitId: ${{ steps.vcpkg.outputs.commit }}
+        runVcpkgInstall: true
+        vcpkgJsonGlob: 'rust/L5P-Keyboard-RGB/vcpkg.json'
+        vcpkgDirectory: ${{ github.workspace }}/vcpkg
+    - run: cargo build --release --locked
+      working-directory: rust/L5P-Keyboard-RGB
+    - uses: actions/upload-artifact@v4
+      with:
+        name: legion-kb-rgb
+        path: rust/L5P-Keyboard-RGB/target/release/legion-kb-rgb.exe
+        if-no-files-found: error

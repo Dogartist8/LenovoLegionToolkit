@@ -1,0 +1,58 @@
+# Rust port of Lenovo Legion Toolkit
+
+The toolkit is being rewritten in Rust here, in stages. The C# app in the rest of the repository
+stays the complete version until this one has caught up.
+
+| Path | Contents |
+| --- | --- |
+| `crates/llt-core` | Hardware access: WMI, Lenovo energy driver, RGB keyboard |
+| `crates/llt-cli` | `llt-rs.exe`, command line |
+| `crates/llt-gui` | `llt-gui.exe`, desktop app |
+| `L5P-Keyboard-RGB` | [4JX/L5P-Keyboard-RGB](https://github.com/4JX/L5P-Keyboard-RGB) (GPL-3.0), imported unmodified; keyboard effects |
+
+## Build
+
+Needs [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
+
+```powershell
+cd rust
+cargo build --release
+```
+
+`L5P-Keyboard-RGB` is a separate workspace and also needs vcpkg and LLVM; follow its README. Put its
+`legion-kb-rgb.exe` next to `llt-gui.exe`, or leave it in its `target/release` folder when running
+from this source tree. GitHub Actions builds all three programs.
+
+Most controls need administrator rights; the GUI offers to restart with them.
+
+## Status
+
+Ported: power mode, battery mode, night charge, always on USB, instant boot, flip to start
+(capability-based models), display overdrive, Fn lock, Windows key, ports backlight, 4-zone RGB
+presets (shared with the C# app), temperatures, fan speeds, battery details.
+
+Limited:
+
+- GPU working mode is read-only.
+- Custom power mode is shown but cannot be selected or left, because its presets and GPU power
+  limits are not ported.
+- Changing the power mode does not change the Windows power mode or plan. The C# app does this if
+  it is running.
+
+Not ported: custom mode presets and fan curves, GPU overclocking, Spectrum and white keyboards,
+panel logo, touchpad lock, display settings (refresh rate, resolution, HDR), microphone and speaker,
+automation, macros, on-screen display, notifications, special keys, tray icon, driver downloads,
+app updates, Vantage disabling, translations, installer.
+
+## Updating L5P-Keyboard-RGB
+
+`update-keyboard-rgb.yml` checks upstream every Monday and opens a pull request when there is a new
+version that builds. Merge it with a merge commit, not squash. It only runs once it is on the default
+branch, with Actions enabled and "Allow GitHub Actions to create and approve pull requests" turned
+on in the repository settings.
+
+To update by hand, from Git Bash with a clean working tree:
+
+```sh
+bash rust/update-keyboard-rgb.sh
+```

@@ -118,5 +118,9 @@ This product includes the following third-party components:
     - Source: https://github.com/dotnet/roslyn
     - License: MIT
 
+28. L5P-Keyboard-RGB (rust/L5P-Keyboard-RGB)
+    - Source: https://github.com/4JX/L5P-Keyboard-RGB
+    - License: GPL-3.0
+
 ---------------------------------
 © 2026 LenovoLegionToolkit-Team

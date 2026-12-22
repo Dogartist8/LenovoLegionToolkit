@@ -1,0 +1,67 @@
+name: Update L5P-Keyboard-RGB
+
+# Checks upstream weekly. When it changed: merge it into a branch, build that, open a pull request.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-keyboard-rgb
+
+env:
+  BRANCH: update/keyboard-rgb
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.pull.outputs.changed }}
+      upstream: ${{ steps.pull.outputs.upstream }}
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+    - id: pull
+      run: |
+        git config user.name 'github-actions[bot]'
+        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+        before=$(git rev-parse HEAD)
+        bash rust/update-keyboard-rgb.sh
+        if git diff --quiet "$before" HEAD; then
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+        else
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "upstream=$(git ls-remote https://github.com/4JX/L5P-Keyboard-RGB refs/heads/main | cut -c1-8)" >> "$GITHUB_OUTPUT"
+        fi
+
+  build:
+    needs: merge
+    if: needs.merge.outputs.changed == 'true'
+    uses: ./.github/workflows/rust.yml
+    with:
+      ref: update/keyboard-rgb
+
+  pull-request:
+    needs: [ merge, build ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+    - run: |
+        existing=$(gh pr list --head "$BRANCH" --state open --json number --jq length)
+        if [ "$existing" = 0 ]; then
+          gh pr create --head "$BRANCH" --base "${{ github.event.repository.default_branch }}" \
+            --title "Update L5P-Keyboard-RGB to ${{ needs.merge.outputs.upstream }}" \
+            --body "Automatic upstream update; the build passed. Use a merge commit, not squash, so the next update can find this one."
+        fi
