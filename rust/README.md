@@ -33,6 +33,18 @@ $env:LLT_DEMO = "dark"; cargo run -p llt-gui
 
 Use `light` for the light theme. Without it, the app follows the Windows setting.
 
+## Installer
+
+Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php). Put `llt-gui.exe`, `llt-rs.exe` and
+`legion-kb-rgb.exe` in one folder, then run from `rust`:
+
+```powershell
+ISCC /DAppVersion=0.1.0 /DSourceDir=C:\path\to\folder installer.iss
+```
+
+Build the programs with `RUSTFLAGS=-Ctarget-feature=+crt-static` so they do not need the Visual C++
+runtime. The setup program is written to the same folder. It installs beside the C# app.
+
 ## Status
 
 Ported: power mode, battery mode, night charge, always on USB, instant boot, flip to start
@@ -50,7 +62,7 @@ Limited:
 Not ported: custom mode presets and fan curves, GPU overclocking, Spectrum and white keyboards,
 panel logo, touchpad lock, display settings (refresh rate, resolution, HDR), microphone and speaker,
 automation, macros, on-screen display, notifications, special keys, tray icon, driver downloads,
-app updates, Vantage disabling, translations, installer.
+app updates, Vantage disabling, translations.
 
 ## Updating L5P-Keyboard-RGB
 
