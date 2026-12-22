@@ -1,26 +1,7 @@
 <div align="center">
   <img height="128" src="assets/logo.png" alt="Lenovo Legion Toolkit Logo">
   
-  # Lenovo Legion Toolkit
-**not all of these are accurate**
-  [![Latest Release](https://img.shields.io/github/v/release/LenovoLegionToolkit-Team/LenovoLegionToolkit?logo=github&logoColor=white&color=blue&label=version)](https://github.com/dogartist8/LenovoLegionToolkit/releases/latest)
-  [![Release Date](https://img.shields.io/github/release-date/LenovoLegionToolkit-Team/LenovoLegionToolkit?logo=github&logoColor=white&label=updated)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit/releases)
-  [![Downloads](https://img.shields.io/github/downloads/LenovoLegionToolkit-Team/LenovoLegionToolkit/total?color=brightgreen)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit/releases)
-  [![Stable](https://img.shields.io/github/actions/workflow/status/LenovoLegionToolkit-Team/LenovoLegionToolkit/build.yml?branch=master&logo=github&logoColor=white&label=stable)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit/actions/workflows/build.yml)
-  [![Dev](https://img.shields.io/github/actions/workflow/status/LenovoLegionToolkit-Team/LenovoLegionToolkit/dev-release.yml?branch=dev&logo=github&logoColor=white&label=dev)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit/actions/workflows/dev-release.yml)
-  <br>
-  [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit)
-  [![Target](https://img.shields.io/badge/.NET-9.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
-  [![Architecture](https://img.shields.io/badge/Arch-x64-informational?logo=intel&logoColor=white)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit)
-  [![License](https://img.shields.io/github/license/LenovoLegionToolkit-Team/LenovoLegionToolkit?color=informational&logo=open-source-initiative&logoColor=white)](LICENSE)
-  <br>
-  [![GitHub Stars](https://img.shields.io/github/stars/LenovoLegionToolkit-Team/LenovoLegionToolkit?logo=github&style=flat)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit/stargazers)
-  [![Contributors](https://img.shields.io/github/contributors/LenovoLegionToolkit-Team/LenovoLegionToolkit?logo=github)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit/graphs/contributors)
-  [![Translation Status](https://badges.crowdin.net/lenovolegiontoolkit-unofficial/localized.svg)](https://crowdin.com/project/lenovolegiontoolkit-unofficial)
-  [![Discord Official](https://img.shields.io/badge/Discord-Official-5865F2?logo=discord&logoColor=white)](https://discord.gg/TB3ER8ZVdt)
-  [![Discord Community](https://img.shields.io/badge/Discord-Legion%20Series-5865F2?logo=discord&logoColor=white)](https://discord.com/invite/legionseries)
-  [![Discord Community](https://img.shields.io/badge/Discord-LOQ%20Series-5865F2?logo=discord&logoColor=white)](https://discord.gg/3GKzQtwdNf)
-</div>
+
 
 ## 🚨 Project Status Notice
 
