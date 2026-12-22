@@ -25,9 +25,9 @@
 ## 🚨 Project Status Notice
 
 > [!IMPORTANT]
-> - This project is actively developed by the **LenovoLegionToolkit-Team**
-> - Source repository [BartoszCichecki/LenovoLegionToolkit](https://github.com/BartoszCichecki/LenovoLegionToolkit) is archived
-> - Not officially affiliated with Lenovo
+> - This project is actively developed by me **Dogartist8**
+> - Source repository [LenovoLegionToolkit-Team/LenovoLegionToolkit]([https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit]) is archived
+> - Not officially affiliated with Lenovo or the LenovoLegionToolkit-Team
 
 #### Other language versions of this README file:
 * [简体中文版简介](README_zh-hans.md)
@@ -41,14 +41,9 @@ Lenovo Legion Toolkit (LLT) is a Windows desktop utility created for Lenovo gami
 
 It runs no background services, uses less memory, uses virtually no CPU, and contains no telemetry. Just like Lenovo Vantage, this application is Windows only.
 
-_Join the Official Discord: https://discord.gg/TB3ER8ZVdt_ (for releases, support and discussions)<br>
-_Join the Legion Series Discord: https://discord.com/invite/legionseries_<br>
-_Join the LOQ Series Discord: https://discord.gg/3GKzQtwdNf_
 
-# Localization
-This fork has linked to crowdin [LenovoLegionToolkit](https://crowdin.com/project/lenovolegiontoolkit-unofficial)
 
-Contributions to the localization efforts are warmly welcomed and greatly appreciated!
+
 
 # Screenshots
 
