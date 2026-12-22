@@ -2,8 +2,12 @@ use std::process::ExitCode;
 
 use clap::{ArgGroup, Parser, Subcommand};
 use llt_core::{
-    battery, feature, keyboard_app, lighting, machine::Machine, rgb, sensors::Sensors, Error,
-    Result,
+    battery, feature, keyboard_app,
+    lighting::{self, Lighting},
+    machine::Machine,
+    rgb,
+    sensors::Sensors,
+    Error, Result,
 };
 
 /// Controls Lenovo Legion laptops directly. Most commands need an administrator terminal.
@@ -65,10 +69,10 @@ enum RgbCommand {
     Get,
     /// Set current preset
     #[command(alias = "s")]
-    Set {
-        #[arg(value_parser = clap::value_parser!(u8).range(0..=4))]
-        preset: u8,
-    },
+    Set { preset: usize },
+    /// List presets by number
+    #[command(alias = "l")]
+    List,
 }
 
 fn main() -> ExitCode {
@@ -172,14 +176,17 @@ fn run(command: Command) -> Result<()> {
         Command::Rgb {
             command: RgbCommand::Get,
         } => {
-            println!("{}", rgb::load()?.selected_preset.number());
+            println!("{}", Lighting::load()?.selected.map_or(0, |i| i + 1));
         }
         Command::Rgb {
             command: RgbCommand::Set { preset },
+        } => lighting::select(preset)?,
+        Command::Rgb {
+            command: RgbCommand::List,
         } => {
-            let mut state = rgb::load()?;
-            state.selected_preset = rgb::Preset::ALL[usize::from(preset)];
-            lighting::select_preset(state)?;
+            for (i, preset) in Lighting::load()?.presets.iter().enumerate() {
+                println!("{} {}", i + 1, preset.name);
+            }
         }
         Command::KeyboardEffects => keyboard_app::launch()?,
     }
@@ -206,6 +213,7 @@ mod tests {
         assert!(ok("llt feature set power-mode --list"));
         assert!(!ok("llt feature set power-mode"));
         assert!(ok("llt rgb set 4"));
-        assert!(!ok("llt rgb set 5"));
+        assert!(ok("llt rgb set 12"));
+        assert!(!ok("llt rgb set -1"));
     }
 }

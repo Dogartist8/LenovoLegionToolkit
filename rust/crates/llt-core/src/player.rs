@@ -15,7 +15,7 @@ use crate::{
     effects::{Animator, Effect, Kind, Senses},
     rgb::{self, Color, Description, Device},
     screen::Screen,
-    Result,
+    Error, Result,
 };
 
 mod zones {
@@ -209,6 +209,49 @@ impl Output {
             None => Device::open()?,
         };
         self.device.insert(device).show(Some(lighting))
+    }
+}
+
+/// Watches for Windows key + right Alt until dropped.
+pub struct Shortcut {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Shortcut {
+    pub fn start(pressed: impl Fn() + Send + 'static) -> Result<Self> {
+        let input =
+            Input::new().map_err(|e| Error::Other(format!("cannot see key presses: {e}")))?;
+        let events = input.subscribe();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = std::thread::Builder::new().name("shortcut".into()).spawn({
+            let stop = stop.clone();
+            move || {
+                let mut was_down = false;
+                while !stop.load(Ordering::Relaxed) {
+                    if events.recv_timeout(Duration::from_millis(100)).is_ok() {
+                        let down = input.chord_pressed([Key::MetaLeft, Key::AltRight]);
+                        if down && !was_down {
+                            pressed();
+                        }
+                        was_down = down;
+                    }
+                }
+            }
+        })?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Shortcut {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 

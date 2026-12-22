@@ -2,6 +2,8 @@
 
 #[cfg(debug_assertions)]
 mod demo;
+mod files;
+mod keyboard;
 mod lights;
 mod pages;
 mod theme;
@@ -9,13 +11,22 @@ mod widgets;
 mod worker;
 
 use std::{
-    sync::mpsc::{channel, Receiver, Sender},
+    sync::{
+        mpsc::{channel, Receiver, Sender},
+        PoisonError,
+    },
     thread::JoinHandle,
 };
 
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, ScrollArea, Ui};
+use keyboard::Action;
 use llt_core::{
-    battery::Battery, lighting::Lighting, machine::Machine, player::View, sensors::Reading,
+    battery::Battery,
+    l5p,
+    lighting::{Lighting, Preset},
+    machine::Machine,
+    player::View,
+    sensors::Reading,
 };
 use theme::{icon, palette, semibold};
 use widgets::{card, muted, navigation_item, primary_button};
@@ -61,8 +72,7 @@ impl Page {
 }
 
 struct App {
-    /// Taken when closing, which tells the worker to finish.
-    requests: Option<Sender<Request>>,
+    requests: Sender<Request>,
     worker: Option<JoinHandle<()>>,
     events: Receiver<Event>,
     page: Page,
@@ -71,9 +81,9 @@ struct App {
     sensors: Option<Reading>,
     battery: Option<Battery>,
     lighting: Option<Lighting>,
-    /// What the keyboard was last set to, and what is being sent to it.
-    lighting_applied: Option<Lighting>,
-    lighting_pending: Option<Lighting>,
+    /// Presets read by a file dialog, which runs on its own thread.
+    imported: Receiver<Result<Vec<Preset>, String>>,
+    import: Sender<Result<Vec<Preset>, String>>,
     /// Colors of the running effect.
     effect_view: View,
     keyboard_app_running: bool,
@@ -87,6 +97,8 @@ impl App {
     fn new(ctx: &egui::Context) -> Self {
         let (requests, request_rx) = channel();
         let (event_tx, events) = channel();
+        let (import, imported) = channel();
+        let own_requests = requests.clone();
         let ctx = ctx.clone();
         let effect_view = View::default();
         let view = effect_view.clone();
@@ -96,10 +108,10 @@ impl App {
             if demo::is_enabled() {
                 return demo::run(&request_rx, &event_tx, view, repaint);
             }
-            worker::run(&request_rx, &event_tx, view, repaint);
+            worker::run(&request_rx, &own_requests, &event_tx, view, repaint);
         });
         Self {
-            requests: Some(requests),
+            requests,
             worker: Some(worker),
             events,
             page: Page::Dashboard,
@@ -108,8 +120,8 @@ impl App {
             sensors: None,
             battery: None,
             lighting: None,
-            lighting_applied: None,
-            lighting_pending: None,
+            imported,
+            import,
             effect_view,
             keyboard_app_running: false,
             needs_admin: false,
@@ -122,46 +134,82 @@ impl App {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::Machine(m) => self.machine = Some(m),
-                Event::Lighting(l) => {
-                    self.lighting_applied = l.clone();
-                    self.lighting = l;
-                }
+                Event::Lighting(l) => self.lighting = l,
                 Event::Features(f) => self.features = f,
                 Event::Sensors(s) => self.sensors = Some(s),
                 Event::Battery(b) => self.battery = b,
                 Event::KeyboardAppRunning(r) => self.keyboard_app_running = r,
-                Event::NeedsAdmin => {
-                    self.needs_admin = true;
-                    self.lighting_pending = None;
-                }
-                Event::Error(e) => {
-                    self.error = Some(e);
-                    self.lighting_pending = None;
-                }
-                Event::Done => {
-                    self.busy = false;
-                    // Still set only if the request did not fail.
-                    if let Some(state) = self.lighting_pending.take() {
-                        self.lighting_applied = Some(state);
+                Event::NeedsAdmin => self.needs_admin = true,
+                Event::Error(e) => self.error = Some(e),
+                Event::Done => self.busy = false,
+            }
+        }
+        while let Ok(result) = self.imported.try_recv() {
+            match result {
+                Ok(presets) => {
+                    if let Some(lighting) = &mut self.lighting {
+                        lighting.add(presets);
+                        let request = Request::SetLighting(lighting.clone());
+                        self.send(request);
                     }
                 }
+                Err(e) => self.error = Some(e),
             }
         }
     }
 
     fn send(&mut self, request: Request) {
         self.error = None;
-        // Effects change while a slider is dragged, so the controls must stay usable.
-        let mut live = false;
-        if let Request::SetLighting(lighting) = &request {
-            self.lighting_pending = Some(lighting.clone());
-            live = lighting.settings.effect_on;
+        // Lighting changes while a slider is dragged, so the controls must stay usable.
+        let blocks = !matches!(request, Request::SetLighting(_));
+        self.busy |= self.requests.send(request).is_ok() && blocks;
+    }
+
+    fn keyboard_page(&mut self, ui: &mut Ui) {
+        let status = keyboard::Status {
+            effect: *self
+                .effect_view
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            power_mode: self
+                .features
+                .iter()
+                .find(|r| r.feature.name == "power-mode")
+                .and_then(|r| r.current),
+            has_temperature: self
+                .sensors
+                .as_ref()
+                .is_some_and(|s| s.cpu_temperature.is_some()),
+            app_running: self.keyboard_app_running,
+        };
+        let before = self.lighting.clone();
+        let action = keyboard::page(ui, self.lighting.as_mut(), &status);
+        if let Some(lighting) = self.lighting.clone().filter(|_| self.lighting != before) {
+            self.send(Request::SetLighting(lighting));
         }
-        let sent = self
-            .requests
-            .as_ref()
-            .is_some_and(|r| r.send(request).is_ok());
-        self.busy |= sent && !live;
+        if let Some(action) = action {
+            self.keyboard_file(ui.ctx(), action);
+        }
+    }
+
+    /// Opens a file dialog without freezing the window or the effect preview.
+    fn keyboard_file(&mut self, ctx: &egui::Context, action: Action) {
+        let preset = self.lighting.as_ref().and_then(|l| l.current()).cloned();
+        let (done, ctx) = (self.import.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = match action {
+                Action::ImportFile => files::open_json().map(|path| l5p::import(&path)),
+                Action::ImportL5p => l5p::settings_file().map(|path| l5p::import(&path)),
+                Action::Export => preset.and_then(|preset| {
+                    let path = files::save_json(&preset.name)?;
+                    Some(l5p::export(&preset, &path).map(|()| Vec::new()))
+                }),
+            };
+            if let Some(result) = result {
+                let _ = done.send(result.map_err(|e| e.to_string()));
+                ctx.request_repaint();
+            }
+        });
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
@@ -235,28 +283,10 @@ impl App {
                 self.needs_admin,
                 self.busy,
             ),
-            Page::Keyboard => pages::keyboard(
-                ui,
-                self.lighting.as_mut(),
-                &pages::KeyboardStatus {
-                    applied: self.lighting_applied.as_ref(),
-                    effect: *self
-                        .effect_view
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner),
-                    power_mode: self
-                        .features
-                        .iter()
-                        .find(|r| r.feature.name == "power-mode")
-                        .and_then(|r| r.current),
-                    has_temperature: self
-                        .sensors
-                        .as_ref()
-                        .is_some_and(|s| s.cpu_temperature.is_some()),
-                    app_running: self.keyboard_app_running,
-                    busy: self.busy,
-                },
-            ),
+            Page::Keyboard => {
+                self.keyboard_page(ui);
+                None
+            }
             Page::Battery => {
                 pages::battery(ui, self.battery.as_ref());
                 None
@@ -274,8 +304,8 @@ impl App {
 
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Lets the worker put the preset back if an effect was playing.
-        self.requests = None;
+        // Lets the worker leave the keyboard in a sensible state if an effect was playing.
+        let _ = self.requests.send(Request::Close);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }

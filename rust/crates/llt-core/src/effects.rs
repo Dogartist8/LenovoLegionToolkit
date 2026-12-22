@@ -11,6 +11,10 @@ use crate::rgb::{rgb, Color};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
+    Static,
+    Breath,
+    Smooth,
+    Wave,
     ColorCycle,
     SmoothWave,
     Swipe,
@@ -21,10 +25,20 @@ pub enum Kind {
     Christmas,
     AmbientLight,
     Temperature,
+    Custom,
 }
 
 impl Kind {
-    pub const ALL: [(Self, &'static str, &'static str); 10] = [
+    /// The first four are played by the keyboard itself.
+    pub const ALL: [(Self, &'static str, &'static str); 15] = [
+        (Self::Static, "Static", "Your colors, without movement."),
+        (Self::Breath, "Breath", "Your colors fade in and out."),
+        (
+            Self::Smooth,
+            "Smooth",
+            "The whole keyboard moves through every color.",
+        ),
+        (Self::Wave, "Wave", "A rainbow moves across the keyboard."),
         (
             Self::ColorCycle,
             "Color cycle",
@@ -71,23 +85,49 @@ impl Kind {
             "Temperature",
             "Green when the CPU is cool, red when it is hot.",
         ),
+        (
+            Self::Custom,
+            "Custom",
+            "Your own steps, played one after another.",
+        ),
     ];
 
     pub fn has_colors(self) -> bool {
         matches!(
             self,
-            Self::Swipe | Self::Ripple | Self::Fade | Self::Lightning
+            Self::Static | Self::Breath | Self::Swipe | Self::Ripple | Self::Fade | Self::Lightning
         )
+    }
+
+    /// Whether the keyboard plays it by itself, also when the app is closed.
+    pub fn is_built_in(self) -> bool {
+        matches!(
+            self,
+            Self::Static | Self::Breath | Self::Smooth | Self::Wave
+        )
+    }
+
+    pub fn max_speed(self) -> u8 {
+        if self.is_built_in() {
+            4
+        } else {
+            MAX_SPEED
+        }
     }
 
     pub fn has_speed(self) -> bool {
         !matches!(
             self,
-            Self::Christmas | Self::AmbientLight | Self::Temperature
+            Self::Static | Self::Christmas | Self::AmbientLight | Self::Temperature | Self::Custom
         )
     }
 
     pub fn has_direction(self) -> bool {
+        matches!(self, Self::Wave | Self::SmoothWave | Self::Swipe)
+    }
+
+    /// Can fill the keyboard instead of moving.
+    pub fn has_style(self) -> bool {
         matches!(self, Self::SmoothWave | Self::Swipe)
     }
 
@@ -98,13 +138,26 @@ impl Kind {
 
 pub const MAX_SPEED: u8 = 10;
 
+/// Part of a custom effect: moves to the colors over `fade_ms`, then stays for `hold_ms`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Step {
+    pub colors: [Color; 4],
+    pub fade_ms: u32,
+    pub hold_ms: u32,
+}
+
+impl Step {
+    pub const MAX_MS: u32 = 600_000;
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Effect {
     pub kind: Kind,
     pub colors: [Color; 4],
     pub percent: u8,
-    /// 1 to `MAX_SPEED`.
+    /// 1 to `Kind::max_speed`.
     pub speed: u8,
     pub to_left: bool,
     /// Moving effects: fill the keyboard with one color at a time instead of moving all four.
@@ -113,12 +166,15 @@ pub struct Effect {
     pub gaps: bool,
     /// Ambient light: how much stronger to make the colors, in percent.
     pub vividness: u8,
+    /// Custom effect.
+    pub steps: Vec<Step>,
+    pub repeat: bool,
 }
 
 impl Default for Effect {
     fn default() -> Self {
         Self {
-            kind: Kind::SmoothWave,
+            kind: Kind::Static,
             colors: [
                 rgb(142, 255, 0),
                 rgb(0, 212, 255),
@@ -131,6 +187,8 @@ impl Default for Effect {
             fill: false,
             gaps: false,
             vividness: 50,
+            steps: Vec::new(),
+            repeat: true,
         }
     }
 }
@@ -158,7 +216,7 @@ fn mix(from: Frame, to: Frame, t: f32) -> Frame {
 }
 
 /// Moves to a frame over `fade` seconds, then stays there for `hold`.
-struct Step {
+struct Move {
     to: Frame,
     fade: f32,
     hold: f32,
@@ -179,7 +237,7 @@ pub struct Animator {
     /// Frame at the start of the current step, and seconds into it.
     from: Frame,
     into_step: f32,
-    steps: VecDeque<Step>,
+    moves: VecDeque<Move>,
     random: u64,
     /// Seconds since the last key press (fade), or since the ripple last moved.
     idle: f32,
@@ -202,7 +260,7 @@ impl Animator {
             current: DARK,
             from: DARK,
             into_step: 0.0,
-            steps: VecDeque::new(),
+            moves: VecDeque::new(),
             random: seed | 1,
             idle: 0.0,
             ripple: [Ripple::Off; 4],
@@ -279,10 +337,10 @@ impl Animator {
 
     fn play_steps(&mut self, mut dt: f32) {
         loop {
-            if self.steps.is_empty() {
+            if self.moves.is_empty() {
                 self.plan();
             }
-            let step = &self.steps[0];
+            let step = &self.moves[0];
             self.into_step += dt;
             if self.into_step < step.fade + step.hold {
                 let t = if step.fade > 0.0 {
@@ -296,12 +354,12 @@ impl Animator {
             dt = self.into_step - step.fade - step.hold;
             self.into_step = 0.0;
             self.from = step.to;
-            self.steps.pop_front();
+            self.moves.pop_front();
         }
     }
 
     fn push(&mut self, to: Frame, fade: f32, hold: f32) {
-        self.steps.push_back(Step { to, fade, hold });
+        self.moves.push_back(Move { to, fade, hold });
     }
 
     /// Adds the next round of steps. Every round takes some time, so playing always ends.
@@ -331,6 +389,7 @@ impl Animator {
                 self.push(next, 0.0, 0.5 / speed);
             }
             Kind::Christmas => self.plan_christmas(),
+            Kind::Custom => self.plan_custom(),
             _ if self.effect.fill => {
                 let order = order(self.effect.to_left);
                 let mut next = self.from;
@@ -358,6 +417,27 @@ impl Animator {
                     self.push(colors, 1.5 / speed, 0.02);
                 }
             }
+        }
+    }
+
+    fn plan_custom(&mut self) {
+        let seconds = |ms: u32| ms as f32 / 1000.0;
+        let steps = std::mem::take(&mut self.effect.steps);
+        for step in &steps {
+            let to = step.colors.map(light);
+            self.push(to, seconds(step.fade_ms), seconds(step.hold_ms));
+        }
+        let total: u64 = steps
+            .iter()
+            .map(|s| u64::from(s.fade_ms) + u64::from(s.hold_ms))
+            .sum();
+        let last = steps.last().map_or(self.from, |s| s.colors.map(light));
+        if self.effect.repeat && total >= 20 {
+            self.effect.steps = steps;
+        } else {
+            // Nothing left to play, or too short to repeat.
+            self.effect.repeat = false;
+            self.push(last, 0.0, 3600.0);
         }
     }
 
@@ -490,10 +570,13 @@ mod tests {
             temperature: Some(60),
             screen: Some([RED; 4]),
         };
-        for (kind, name, _) in Kind::ALL {
+        for (kind, name, _) in Kind::ALL.into_iter().filter(|(k, ..)| !k.is_built_in()) {
             for speed in [0, 1, 10, 255] {
                 for fill in [false, true] {
-                    let mut a = animator(kind, |e| (e.speed, e.fill, e.gaps) = (speed, fill, fill));
+                    let mut a = animator(kind, |e| {
+                        (e.speed, e.fill, e.gaps) = (speed, fill, fill);
+                        e.steps = vec![step(RED, 100, 100)];
+                    });
                     let lit = (0..3000).any(|_| a.frame(0.033, &senses) != [BLACK; 4]);
                     assert!(lit, "{name}");
                     // Waking from sleep can skip a long time.
@@ -501,6 +584,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn step(color: Color, fade_ms: u32, hold_ms: u32) -> Step {
+        Step {
+            colors: [color; 4],
+            fade_ms,
+            hold_ms,
+        }
+    }
+
+    #[test]
+    fn custom_steps_play_in_order() {
+        let play = |repeat, steps: Vec<Step>, times: &[f32]| {
+            let mut a = animator(Kind::Custom, |e| (e.repeat, e.steps) = (repeat, steps));
+            let frame = |t: &f32| a.frame(*t, &Senses::default())[0].r;
+            times.iter().map(frame).collect::<Vec<_>>()
+        };
+        let steps = vec![step(RED, 1000, 1000), step(BLACK, 0, 1000)];
+        let times = [0.5, 1.0, 1.0, 1.0];
+        assert_eq!(play(true, steps.clone(), &times), [128, 255, 0, 128]);
+        assert_eq!(play(false, steps, &times), [128, 255, 0, 0]);
+        // Without any duration it must still end.
+        assert_eq!(play(true, vec![step(RED, 0, 0)], &[0.1, 9e4]), [255, 255]);
+        assert_eq!(play(true, vec![], &[0.1]), [0]);
     }
 
     #[test]

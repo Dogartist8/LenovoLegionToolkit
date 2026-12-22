@@ -9,6 +9,7 @@ pub mod effects;
 mod error;
 pub mod feature;
 pub mod keyboard_app;
+pub mod l5p;
 pub mod lighting;
 pub mod machine;
 pub mod player;

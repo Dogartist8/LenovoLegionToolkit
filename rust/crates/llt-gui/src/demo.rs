@@ -6,8 +6,9 @@ use std::sync::mpsc::{Receiver, Sender};
 use eframe::egui;
 use llt_core::{
     battery::Battery,
+    effects::{Effect, Kind, Step},
     feature::{self, State},
-    lighting::Lighting,
+    lighting::{Lighting, Preset},
     player::View,
     rgb,
     sensors::{Fan, Reading},
@@ -39,8 +40,28 @@ pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, view: View, rep
     if let Ok(machine) = llt_core::machine::Machine::identity() {
         send(Event::Machine(machine));
     }
-    let mut lighting = Lighting::default();
-    lighting.presets.selected_preset = rgb::Preset::One;
+    let mut lighting = Lighting::from_csharp(&rgb::State::default());
+    for (name, kind) in [
+        ("Typing ripple", Kind::Ripple),
+        ("Night drive with a very long name", Kind::Swipe),
+        ("Police", Kind::Custom),
+    ] {
+        lighting.add([Preset {
+            name: name.into(),
+            effect: Effect {
+                kind,
+                steps: [[255, 0, 0], [0, 0, 255]]
+                    .map(|[r, g, b]| Step {
+                        colors: [rgb::Color { r, g, b }; 4],
+                        fade_ms: 200,
+                        hold_ms: 350,
+                    })
+                    .to_vec(),
+                ..Default::default()
+            },
+        }]);
+    }
+    lighting.selected = Some(0);
     send(Event::Lighting(Some(lighting.clone())));
     let mut lights = Lights::new(lighting, view, false);
     let fan = |name: &str, rpm, max_rpm| Fan {
@@ -101,7 +122,8 @@ pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, view: View, rep
             Request::SetLighting(lighting) => {
                 let _ = lights.choose(lighting);
             }
-            Request::LaunchKeyboardApp => {}
+            Request::NextPreset => {}
+            Request::Close => return,
         }
         send(Event::Done);
     }

@@ -8,10 +8,9 @@ use std::{
 use llt_core::{
     battery::{self, Battery},
     feature::{self, Feature, State},
-    keyboard_app,
     lighting::{power_mode_color, Lighting},
     machine::Machine,
-    player::View,
+    player::{Shortcut, View},
     rgb,
     sensors::{Reading, Sensors},
     software, Error, Result,
@@ -22,7 +21,8 @@ use crate::lights::Lights;
 pub enum Request {
     SetFeature(&'static Feature, &'static str),
     SetLighting(Lighting),
-    LaunchKeyboardApp,
+    NextPreset,
+    Close,
 }
 
 pub struct FeatureRow {
@@ -55,7 +55,13 @@ pub fn power_color(features: &[FeatureRow]) -> Option<rgb::Color> {
     power_mode_color(row.current?.name)
 }
 
-pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, view: View, repaint: impl Fn()) {
+pub fn run(
+    requests: &Receiver<Request>,
+    own_requests: &Sender<Request>,
+    events: &Sender<Event>,
+    view: View,
+    repaint: impl Fn(),
+) {
     let send = |event| {
         let _ = events.send(event);
         repaint();
@@ -79,7 +85,7 @@ pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, view: View, rep
     };
     if let Some(l) = lights
         .as_mut()
-        .filter(|l| l.lighting.settings.effect_on)
+        .filter(|l| l.is_playing())
         .filter(|_| !software::is_keyboard_app_running().unwrap_or(false))
     {
         report(l.show());
@@ -103,6 +109,7 @@ pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, view: View, rep
 
     let power_mode = supported.iter().find(|f| f.name == "power-mode");
 
+    let mut shortcut: Option<Shortcut> = None;
     let mut refreshed: Option<Instant> = None;
     let mut app_was_running = software::is_keyboard_app_running().unwrap_or(false);
     loop {
@@ -133,7 +140,8 @@ pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, view: View, rep
             send(Event::KeyboardAppRunning(app_running));
             refreshed = Some(Instant::now());
         } else if let (Some(l), Some(mode)) = (&mut lights, power_mode) {
-            if l.matches_power_mode() && !software::is_keyboard_app_running().unwrap_or(false) {
+            if l.lighting.match_power_mode && !software::is_keyboard_app_running().unwrap_or(false)
+            {
                 let color = mode.get().ok().and_then(|s| power_mode_color(s.name));
                 report(l.set_power(color));
             }
@@ -142,13 +150,39 @@ pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, view: View, rep
             send(Event::Error(error));
         }
 
+        let wanted = lights.as_ref().is_some_and(|l| l.lighting.shortcut);
+        if !wanted {
+            shortcut = None;
+        } else if shortcut.is_none() {
+            let requests = own_requests.clone();
+            match Shortcut::start(move || {
+                let _ = requests.send(Request::NextPreset);
+            }) {
+                Ok(s) => shortcut = Some(s),
+                Err(e) => {
+                    report(Err(e));
+                    // Switched off rather than failing twice a second.
+                    if let Some(l) = &mut lights {
+                        l.lighting.shortcut = false;
+                        send(Event::Lighting(Some(l.lighting.clone())));
+                    }
+                }
+            }
+        }
+
         let first = match requests.recv_timeout(FOLLOW) {
             Ok(request) => request,
             Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => return,
         };
         let mut waiting = std::iter::once(first).chain(requests.try_iter()).peekable();
         while let Some(request) = waiting.next() {
+            if matches!(request, Request::Close) {
+                if let Some(l) = &mut lights {
+                    l.close();
+                }
+                return;
+            }
             // Dragging a slider sends many of these; only the last one matters.
             let outdated = matches!(request, Request::SetLighting(_))
                 && matches!(waiting.peek(), Some(Request::SetLighting(_)));
@@ -156,13 +190,14 @@ pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, view: View, rep
                 if matches!(request, Request::SetFeature(..)) {
                     refreshed = None;
                 }
+                let next = matches!(request, Request::NextPreset);
                 report(handle(request, lights.as_mut()));
+                if let Some(l) = lights.as_ref().filter(|_| next) {
+                    send(Event::Lighting(Some(l.lighting.clone())));
+                }
             }
             send(Event::Done);
         }
-    }
-    if let Some(l) = &mut lights {
-        l.close();
     }
 }
 
@@ -170,14 +205,13 @@ fn handle(request: Request, lights: Option<&mut Lights>) -> Result<()> {
     match request {
         Request::SetFeature(feature, state) => feature.set(state),
         Request::SetLighting(lighting) => lights.map_or(Ok(()), |l| l.choose(lighting)),
-        Request::LaunchKeyboardApp => {
-            // Two programs must not play effects at once.
-            let Some(l) = lights else {
-                return keyboard_app::launch();
-            };
-            l.pause();
-            keyboard_app::launch().or_else(|e| l.show().and(Err(e)))
-        }
+        Request::NextPreset => lights.map_or(Ok(()), |l| {
+            let mut lighting = l.lighting.clone();
+            lighting.select_next();
+            l.choose(lighting)
+        }),
+        // Handled by the loop.
+        Request::Close => Ok(()),
     }
 }
 

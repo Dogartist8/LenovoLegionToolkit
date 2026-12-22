@@ -309,3 +309,42 @@ pub fn facts(ui: &mut Ui, facts: &[(&str, String)]) {
         ui.add_space(8.0);
     }
 }
+
+/// A preset in the list: a strip of its colors above its name. Returns true when clicked.
+pub fn preset_tile(ui: &mut Ui, name: &str, colors: &[Color32], selected: bool) -> bool {
+    let p = palette(ui);
+    let (rect, response) = ui.allocate_exact_size(vec2(122.0, 50.0), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), selected, name)
+    });
+    let fill = if response.hovered() && !selected {
+        p.control_hover
+    } else {
+        p.control
+    };
+    let stroke = if selected {
+        Stroke::new(2.0_f32, p.accent_line)
+    } else {
+        Stroke::new(1.0_f32, p.border)
+    };
+    ui.painter().rect(rect, 8, fill, stroke, StrokeKind::Inside);
+    let strip = egui::Rect::from_min_size(rect.min + vec2(12.0, 11.0), vec2(98.0, 6.0));
+    ui.painter().rect_filled(strip, 3, p.border);
+    let width = strip.width() / colors.len().max(1) as f32;
+    for (i, color) in colors.iter().enumerate() {
+        let left = strip.left() + i as f32 * width;
+        let part = egui::Rect::from_min_size(pos2(left, strip.top()), vec2(width, 6.0));
+        ui.painter().rect_filled(part, 0, *color);
+    }
+    let mut text = egui::text::LayoutJob::simple_singleline(
+        name.to_owned(),
+        FontId::proportional(13.0),
+        p.text,
+    );
+    text.wrap = egui::text::TextWrapping::truncate_at_width(98.0);
+    let galley = ui.painter().layout_job(text);
+    ui.painter()
+        .galley(rect.min + vec2(12.0, 24.0), galley, p.text);
+    focus_ring(ui, &response, 8);
+    response.clicked()
+}

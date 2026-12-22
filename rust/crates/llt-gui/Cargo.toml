@@ -15,4 +15,4 @@ llt-core = { path = "../llt-core" }
 
 [dependencies.windows]
 version = "0.61.3"
-features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"]
+features = ["Win32_Foundation", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"]

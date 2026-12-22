@@ -1,7 +1,8 @@
-//! Keeps the keyboard showing what the user chose. Used by the worker and by the sample data.
+//! Keeps the keyboard showing the selected preset. Used by the worker and by the sample data.
 
 use llt_core::{
-    lighting::Lighting,
+    effects::{Effect, Kind},
+    lighting::{self, Lighting},
     player::{Player, Program, View},
     rgb::Color,
     Result,
@@ -30,28 +31,46 @@ impl Lights {
         }
     }
 
-    /// Shows and saves a choice made in the window.
+    /// Saves and shows a change.
     pub fn choose(&mut self, lighting: Lighting) -> Result<()> {
+        // Renaming a preset, for example, must not disturb the keyboard.
+        let looks_same = self.lighting.current().map(|p| &p.effect)
+            == lighting.current().map(|p| &p.effect)
+            && self.lighting.match_power_mode == lighting.match_power_mode;
         self.lighting = lighting;
-        self.show()?;
         if self.hardware {
             self.lighting.save()?;
         }
-        Ok(())
+        if looks_same {
+            Ok(())
+        } else {
+            self.show()
+        }
+    }
+
+    /// The selected effect, if this app has to play it.
+    fn software_effect(&self) -> Option<&Effect> {
+        let effect = &self.lighting.current()?.effect;
+        (!effect.kind.is_built_in()).then_some(effect)
+    }
+
+    /// Whether the keyboard only stays right while this app keeps running.
+    pub fn is_playing(&self) -> bool {
+        self.software_effect().is_some()
     }
 
     pub fn show(&mut self) -> Result<()> {
-        if !self.lighting.settings.effect_on {
+        let Some(effect) = self.software_effect().cloned() else {
             // Waits for the effect to end, so its last frame cannot overwrite the preset.
             self.player = None;
             return if self.hardware {
-                self.lighting.show_preset(self.power)
+                self.lighting.show(self.power)
             } else {
                 Ok(())
             };
-        }
+        };
         let program = Program {
-            effect: self.lighting.settings.effect.clone(),
+            effect,
             color: self.lighting.power_color(self.power),
             temperature: self.temperature,
         };
@@ -62,17 +81,13 @@ impl Lights {
         Ok(())
     }
 
-    pub fn matches_power_mode(&self) -> bool {
-        self.lighting.settings.match_power_mode
-    }
-
     /// Call when the power mode may have changed. An unknown mode keeps the last color.
     pub fn set_power(&mut self, power: Option<Color>) -> Result<()> {
         if power.is_none() || power == self.power {
             return Ok(());
         }
         self.power = power;
-        if self.matches_power_mode() {
+        if self.lighting.match_power_mode {
             self.show()
         } else {
             Ok(())
@@ -97,10 +112,20 @@ impl Lights {
         self.player = None;
     }
 
-    /// Effects need this app, so closing it brings the preset back.
+    /// Effects need this app. Closing it leaves the colors of the preset on, so the keyboard does
+    /// not stay dark because the effect happened to be; other effects stop where they are.
     pub fn close(&mut self) {
-        if self.player.take().is_some() && self.hardware {
-            let _ = self.lighting.show_preset(self.power);
+        let was_playing = self.player.take().is_some();
+        let Some(effect) = self.software_effect().filter(|e| e.kind.has_colors()) else {
+            return;
+        };
+        if was_playing && self.hardware {
+            let still = Effect {
+                kind: Kind::Static,
+                ..effect.clone()
+            };
+            let color = self.lighting.power_color(self.power);
+            let _ = lighting::send(still.on_keyboard(color).as_ref());
         }
     }
 }
@@ -109,7 +134,7 @@ impl Lights {
 mod tests {
     use std::time::Duration;
 
-    use llt_core::{effects::Kind, lighting::power_mode_color};
+    use llt_core::lighting::{power_mode_color, Preset};
 
     use super::*;
 
@@ -121,13 +146,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(300));
             *view.lock().unwrap()
         };
-        let mut lighting = Lighting::default();
-        lighting.settings.effect_on = true;
-        lighting.settings.match_power_mode = true;
-        lighting.settings.effect.kind = Kind::Fade;
-        lighting.settings.effect.speed = 1;
+        let effect = Effect {
+            kind: Kind::Fade,
+            speed: 1,
+            ..Default::default()
+        };
+        let mut lighting = Lighting {
+            match_power_mode: true,
+            ..Default::default()
+        };
+        lighting.add([Preset {
+            name: "Typing".into(),
+            effect: effect.clone(),
+        }]);
         lights.choose(lighting.clone()).unwrap();
-        assert_eq!(shown(), Some(lighting.settings.effect.colors));
+        assert_eq!(shown(), Some(effect.colors));
         for mode in ["Quiet", "Performance"] {
             let color = power_mode_color(mode);
             lights.set_power(color).unwrap();
@@ -135,7 +168,7 @@ mod tests {
         }
         lights.set_power(None).unwrap();
         assert_eq!(shown(), power_mode_color("Performance").map(|c| [c; 4]));
-        lighting.settings.effect_on = false;
+        lighting.selected = None;
         lights.choose(lighting).unwrap();
         assert_eq!(shown(), None);
     }

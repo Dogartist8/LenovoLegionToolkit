@@ -47,20 +47,23 @@ runtime. The setup program is written to the same folder. It installs beside the
 
 ## Keyboard lighting
 
+- The Keyboard tab has any number of named presets, each with one of 15 effects. The keyboard plays
+  Static, Breath, Smooth and Wave itself. The app plays the rest while it is open; they are ported
+  from L5P-Keyboard-RGB (`effects.rs`, `player.rs`).
+- Custom effects are lists of steps, edited in the app. Profiles, custom effects and `settings.json`
+  from L5P-Keyboard-RGB can be opened, and presets can be saved in its format (`l5p.rs`).
 - Brightness is a percentage. The keyboard only has a low and a high level, so the app picks one and
   darkens the colors for everything in between. Low is assumed to be half of high.
-- Effects from L5P-Keyboard-RGB run inside the app, in `effects.rs` and `player.rs`. They stop when
-  the app closes, and the preset comes back. Custom effect files still need the original app.
 - "Match the power button" replaces the zone colors with the color of the power mode, also after
   Fn+Q. It needs administrator rights and only works while the app is open.
-- These settings are in `%LOCALAPPDATA%\LenovoLegionToolkit\keyboard_effects.json`, because the C#
-  app would drop them from its own file.
+- Presets are in `%LOCALAPPDATA%\LenovoLegionToolkit\keyboard_presets.json`. The list starts with a
+  copy of the C# app's four presets; later changes are not shared between the apps.
 
 ## Status
 
 Ported: power mode, battery mode, night charge, always on USB, instant boot, flip to start
 (capability-based models), display overdrive, Fn lock, Windows key, ports backlight, 4-zone RGB
-presets (shared with the C# app), keyboard effects, temperatures, fan speeds, battery details.
+presets and effects, temperatures, fan speeds, battery details.
 
 Limited:
 

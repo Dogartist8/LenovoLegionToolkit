@@ -1,6 +1,6 @@
 //! 4-zone RGB keyboard presets (C#: `Controllers/RGBKeyboardBacklightController.cs`).
 //!
-//! Presets live in the C# app's `rgb_keyboard.json`, so both apps share them.
+//! The C# app's presets are only read, as a starting point for `lighting`.
 
 use std::{collections::BTreeMap, path::Path};
 
@@ -98,7 +98,7 @@ pub struct Color {
 }
 
 impl Color {
-    fn scaled(self, scale: f32) -> Self {
+    pub(crate) fn scaled(self, scale: f32) -> Self {
         let f = |v: u8| (f32::from(v) * scale).round() as u8;
         rgb(f(self.r), f(self.g), f(self.b))
     }
@@ -214,10 +214,6 @@ pub fn load() -> Result<State> {
     load_from(&data_dir()?.join("rgb_keyboard.json"))
 }
 
-pub fn save(state: &State) -> Result<()> {
-    save_to(&data_dir()?.join("rgb_keyboard.json"), state)
-}
-
 fn load_from(path: &Path) -> Result<State> {
     Ok(read_json(path)?.map_or_else(State::default, |store: Store| store.state))
 }
@@ -232,22 +228,17 @@ pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     }
 }
 
-fn save_to(path: &Path, state: &State) -> Result<()> {
-    write_json(
-        path,
-        &Store {
-            state: state.clone(),
-        },
-    )
+pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+    write_text(path, &serde_json::to_string_pretty(value)?)
 }
 
-pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let text = serde_json::to_string_pretty(value)?;
     // Replace in one step so a crash cannot leave a half-written file.
-    let temp = path.with_extension("json.tmp");
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
     std::fs::write(&temp, text)?;
     std::fs::rename(&temp, path)?;
     Ok(())
@@ -364,10 +355,11 @@ mod tests {
     }
 
     #[test]
-    fn settings_round_trip() {
+    fn reads_and_writes_files() {
         let path = std::env::temp_dir().join(format!("llt-rgb-{}.json", std::process::id()));
         assert_eq!(load_from(&path).unwrap(), State::default());
-        save_to(&path, &State::default()).unwrap();
+        let state = State::default();
+        write_json(&path, &Store { state }).unwrap();
         assert_eq!(load_from(&path).unwrap(), State::default());
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"SelectedPreset\": \"Off\"") && text.contains("\"R\": 142"));
