@@ -7,11 +7,16 @@ use eframe::egui;
 use llt_core::{
     battery::Battery,
     feature::{self, State},
+    lighting::Lighting,
+    player::View,
     rgb,
     sensors::{Fan, Reading},
 };
 
-use crate::worker::{Event, FeatureRow, Request};
+use crate::{
+    lights::Lights,
+    worker::{power_color, Event, FeatureRow, Request},
+};
 
 pub fn is_enabled() -> bool {
     std::env::var_os("LLT_DEMO").is_some()
@@ -26,7 +31,7 @@ pub fn apply_theme(ctx: &egui::Context) {
     }
 }
 
-pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, repaint: impl Fn()) {
+pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, view: View, repaint: impl Fn()) {
     let send = |event| {
         let _ = events.send(event);
         repaint();
@@ -34,10 +39,10 @@ pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, repaint: impl F
     if let Ok(machine) = llt_core::machine::Machine::identity() {
         send(Event::Machine(machine));
     }
-    send(Event::Rgb(Some(rgb::State {
-        selected_preset: rgb::Preset::One,
-        ..Default::default()
-    })));
+    let mut lighting = Lighting::default();
+    lighting.presets.selected_preset = rgb::Preset::One;
+    send(Event::Lighting(Some(lighting.clone())));
+    let mut lights = Lights::new(lighting, view, false);
     let fan = |name: &str, rpm, max_rpm| Fan {
         name: name.into(),
         rpm: Some(rpm),
@@ -73,17 +78,30 @@ pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, repaint: impl F
                 .collect(),
             current: Some(*c),
         };
-        Event::Features(feature::ALL.iter().zip(current).map(row).collect())
+        feature::ALL
+            .iter()
+            .zip(current)
+            .map(row)
+            .collect::<Vec<_>>()
     };
-    send(rows(&current));
+    let _ = lights.set_temperature(Some(64));
+    let _ = lights.set_power(power_color(&rows(&current)));
+    send(Event::Features(rows(&current)));
     while let Ok(request) = requests.recv() {
-        if let Request::SetFeature(feature, name) = request {
-            let index = feature::ALL.iter().position(|f| f.name == feature.name);
-            let state = feature.all_states().iter().find(|s| s.name == name);
-            if let (Some(i), Some(state)) = (index, state) {
-                current[i] = state;
+        match request {
+            Request::SetFeature(feature, name) => {
+                let index = feature::ALL.iter().position(|f| f.name == feature.name);
+                let state = feature.all_states().iter().find(|s| s.name == name);
+                if let (Some(i), Some(state)) = (index, state) {
+                    current[i] = state;
+                }
+                let _ = lights.set_power(power_color(&rows(&current)));
+                send(Event::Features(rows(&current)));
             }
-            send(rows(&current));
+            Request::SetLighting(lighting) => {
+                let _ = lights.choose(lighting);
+            }
+            Request::LaunchKeyboardApp => {}
         }
         send(Event::Done);
     }

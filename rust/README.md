@@ -8,7 +8,7 @@ stays the complete version until this one has caught up.
 | `crates/llt-core` | Hardware access: WMI, Lenovo energy driver, RGB keyboard |
 | `crates/llt-cli` | `llt-rs.exe`, command line |
 | `crates/llt-gui` | `llt-gui.exe`, desktop app |
-| `L5P-Keyboard-RGB` | [4JX/L5P-Keyboard-RGB](https://github.com/4JX/L5P-Keyboard-RGB) (GPL-3.0), imported unmodified; keyboard effects |
+| `L5P-Keyboard-RGB` | [4JX/L5P-Keyboard-RGB](https://github.com/4JX/L5P-Keyboard-RGB) (GPL-3.0), imported unmodified; the original effects app, and the key input used by `llt-core` |
 
 ## Build
 
@@ -45,11 +45,22 @@ ISCC /DAppVersion=0.1.0 /DSourceDir=C:\path\to\folder installer.iss
 Build the programs with `RUSTFLAGS=-Ctarget-feature=+crt-static` so they do not need the Visual C++
 runtime. The setup program is written to the same folder. It installs beside the C# app.
 
+## Keyboard lighting
+
+- Brightness is a percentage. The keyboard only has a low and a high level, so the app picks one and
+  darkens the colors for everything in between. Low is assumed to be half of high.
+- Effects from L5P-Keyboard-RGB run inside the app, in `effects.rs` and `player.rs`. They stop when
+  the app closes, and the preset comes back. Custom effect files still need the original app.
+- "Match the power button" replaces the zone colors with the color of the power mode, also after
+  Fn+Q. It needs administrator rights and only works while the app is open.
+- These settings are in `%LOCALAPPDATA%\LenovoLegionToolkit\keyboard_effects.json`, because the C#
+  app would drop them from its own file.
+
 ## Status
 
 Ported: power mode, battery mode, night charge, always on USB, instant boot, flip to start
 (capability-based models), display overdrive, Fn lock, Windows key, ports backlight, 4-zone RGB
-presets (shared with the C# app), temperatures, fan speeds, battery details.
+presets (shared with the C# app), keyboard effects, temperatures, fan speeds, battery details.
 
 Limited:
 

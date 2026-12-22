@@ -5,12 +5,16 @@
 
 pub mod battery;
 mod driver;
+pub mod effects;
 mod error;
 pub mod feature;
 pub mod keyboard_app;
+pub mod lighting;
 pub mod machine;
+pub mod player;
 mod registry;
 pub mod rgb;
+mod screen;
 pub mod sensors;
 pub mod software;
 mod wmi;

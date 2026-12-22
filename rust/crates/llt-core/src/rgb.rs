@@ -5,7 +5,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use hidapi::{HidApi, HidDevice};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::{data_dir, machine::set_game_zone, software, Error, Result};
 
@@ -68,6 +68,27 @@ pub enum Brightness {
     High,
 }
 
+impl Brightness {
+    /// The low level counts as half; Lenovo does not publish its real brightness.
+    pub fn percent(self) -> u8 {
+        match self {
+            Self::Low => 50,
+            Self::High => 100,
+        }
+    }
+
+    /// The level to use for a percentage, and how much of each color to keep at that level.
+    pub fn for_percent(percent: u8) -> (Self, f32) {
+        let level = if percent <= Self::Low.percent() {
+            Self::Low
+        } else {
+            Self::High
+        };
+        let scale = f32::from(percent.min(100)) / f32::from(level.percent());
+        (level, scale)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub struct Color {
@@ -76,7 +97,14 @@ pub struct Color {
     pub b: u8,
 }
 
-const fn rgb(r: u8, g: u8, b: u8) -> Color {
+impl Color {
+    fn scaled(self, scale: f32) -> Self {
+        let f = |v: u8| (f32::from(v) * scale).round() as u8;
+        rgb(f(self.r), f(self.g), f(self.b))
+    }
+}
+
+pub(crate) const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color { r, g, b }
 }
 const WHITE: Color = rgb(255, 255, 255);
@@ -105,6 +133,23 @@ impl Description {
             zone3,
             zone4,
         }
+    }
+
+    /// A steady light, as the software effects use for each frame.
+    pub(crate) fn steady(zones: [Color; 4]) -> Self {
+        Self::new(Effect::Static, Brightness::High, zones)
+    }
+
+    /// The keyboard itself only has two levels, so anything between them darkens the colors.
+    /// Effects without colors of their own are limited to the two levels.
+    pub fn dimmed(&self, percent: u8) -> Self {
+        let (brightness, scale) = Brightness::for_percent(percent);
+        let mut d = self.clone();
+        d.brightness = brightness;
+        for zone in d.zones_mut() {
+            *zone = zone.scaled(scale);
+        }
+        d
     }
 
     pub fn zones_mut(&mut self) -> [&mut Color; 4] {
@@ -169,25 +214,38 @@ pub fn load() -> Result<State> {
     load_from(&data_dir()?.join("rgb_keyboard.json"))
 }
 
-/// A damaged file is an error rather than a silent reset, so presets are never overwritten.
+pub fn save(state: &State) -> Result<()> {
+    save_to(&data_dir()?.join("rgb_keyboard.json"), state)
+}
+
 fn load_from(path: &Path) -> Result<State> {
+    Ok(read_json(path)?.map_or_else(State::default, |store: Store| store.state))
+}
+
+/// `None` when there is no file. A damaged file is an error rather than a silent reset, so
+/// settings are never overwritten.
+pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     match std::fs::read_to_string(path) {
-        Ok(text) => {
-            let store: Store = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
-            Ok(store.state)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+        Ok(text) => Ok(serde_json::from_str(text.trim_start_matches('\u{feff}'))?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
 }
 
 fn save_to(path: &Path, state: &State) -> Result<()> {
+    write_json(
+        path,
+        &Store {
+            state: state.clone(),
+        },
+    )
+}
+
+pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let text = serde_json::to_string_pretty(&Store {
-        state: state.clone(),
-    })?;
+    let text = serde_json::to_string_pretty(value)?;
     // Replace in one step so a crash cannot leave a half-written file.
     let temp = path.with_extension("json.tmp");
     std::fs::write(&temp, text)?;
@@ -199,19 +257,31 @@ pub fn is_supported() -> bool {
     open().is_ok()
 }
 
-/// Sends the selected preset to the keyboard, then saves the state.
-pub fn apply(state: &State) -> Result<()> {
+/// Fails if Vantage would fight over the keyboard; otherwise takes the lighting over from the
+/// firmware.
+pub(crate) fn take_control() -> Result<()> {
     if software::is_vantage_running()? {
         return Err(Error::Other(
             "Lenovo Vantage is running and controls the keyboard; disable it first".into(),
         ));
     }
-    let device = open()?;
-    // Takes the lighting over from the firmware. Best effort: it needs administrator rights, and
-    // has no effect when ownership was already taken since boot.
+    // Best effort: it needs administrator rights, and has no effect when ownership was already
+    // taken since boot.
     let _ = set_game_zone("SetLightControlOwner", 1);
-    device.send_feature_report(&payload(state))?;
-    save_to(&data_dir()?.join("rgb_keyboard.json"), state)
+    Ok(())
+}
+
+pub(crate) struct Device(HidDevice);
+
+impl Device {
+    pub fn open() -> Result<Self> {
+        open().map(Self)
+    }
+
+    /// `None` turns the light off.
+    pub fn show(&self, lighting: Option<&Description>) -> Result<()> {
+        Ok(self.0.send_feature_report(&payload(lighting))?)
+    }
 }
 
 fn open() -> Result<HidDevice> {
@@ -229,18 +299,13 @@ fn open() -> Result<HidDevice> {
 }
 
 /// Layout of `LENOVO_RGB_KEYBOARD_STATE`.
-fn payload(state: &State) -> [u8; 33] {
+fn payload(lighting: Option<&Description>) -> [u8; 33] {
     let mut p = [0u8; 33];
     p[0] = 0xCC;
     p[1] = 0x16;
-    if state.selected_preset == Preset::Off {
+    let Some(d) = lighting else {
         return p;
-    }
-    let d = state
-        .presets
-        .get(&state.selected_preset)
-        .cloned()
-        .unwrap_or_default();
+    };
     p[2] = match d.effect {
         Effect::Static => 1,
         Effect::Breath => 3,
@@ -270,10 +335,7 @@ mod tests {
     fn with(effect: Effect) -> [u8; 33] {
         let mut d = Description::new(effect, Brightness::High, [rgb(1, 2, 3); 4]);
         d.speed = Speed::Fastest;
-        payload(&State {
-            selected_preset: Preset::One,
-            presets: BTreeMap::from([(Preset::One, d)]),
-        })
+        payload(Some(&d))
     }
 
     #[test]
@@ -285,10 +347,20 @@ mod tests {
         assert_eq!(with(Effect::Smooth)[16..20], [0xFF, 0, 0, 0]);
         assert_eq!(with(Effect::WaveLTR)[18..20], [1, 0]);
         assert_eq!(with(Effect::WaveRTL)[18..20], [0, 1]);
-        assert_eq!(
-            payload(&State::default())[1..],
-            [&[0x16][..], &[0; 31]].concat()
-        );
+        assert_eq!(payload(None)[1..], [&[0x16][..], &[0; 31]].concat());
+    }
+
+    #[test]
+    fn percentages_use_both_levels() {
+        let bytes = |percent| {
+            let d = Description::steady([rgb(200, 100, 0); 4]).dimmed(percent);
+            <[u8; 4]>::try_from(&payload(Some(&d))[4..8]).unwrap()
+        };
+        assert_eq!(bytes(100), [2, 200, 100, 0]);
+        assert_eq!(bytes(60), [2, 120, 60, 0]);
+        assert_eq!(bytes(50), [1, 200, 100, 0]);
+        assert_eq!(bytes(10), [1, 40, 20, 0]);
+        assert_eq!(bytes(1), [1, 4, 2, 0]);
     }
 
     #[test]

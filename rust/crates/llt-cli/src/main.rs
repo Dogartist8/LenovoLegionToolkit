@@ -2,7 +2,8 @@ use std::process::ExitCode;
 
 use clap::{ArgGroup, Parser, Subcommand};
 use llt_core::{
-    battery, feature, keyboard_app, machine::Machine, rgb, sensors::Sensors, Error, Result,
+    battery, feature, keyboard_app, lighting, machine::Machine, rgb, sensors::Sensors, Error,
+    Result,
 };
 
 /// Controls Lenovo Legion laptops directly. Most commands need an administrator terminal.
@@ -178,7 +179,7 @@ fn run(command: Command) -> Result<()> {
         } => {
             let mut state = rgb::load()?;
             state.selected_preset = rgb::Preset::ALL[usize::from(preset)];
-            rgb::apply(&state)?;
+            lighting::select_preset(state)?;
         }
         Command::KeyboardEffects => keyboard_app::launch()?,
     }

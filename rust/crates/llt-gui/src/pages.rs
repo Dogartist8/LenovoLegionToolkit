@@ -4,7 +4,15 @@ use eframe::egui::{
     self, lerp, pos2, vec2, Align, Color32, ComboBox, Layout, Rect, RichText, Sense, Ui,
     WidgetInfo, WidgetType,
 };
-use llt_core::{battery::Battery, machine::Machine, rgb, sensors::Reading};
+use llt_core::{
+    battery::Battery,
+    effects::{self, Kind},
+    feature::State,
+    lighting::{power_mode_color, Lighting},
+    machine::Machine,
+    rgb,
+    sensors::Reading,
+};
 
 use crate::{
     theme::{palette, semibold},
@@ -99,7 +107,7 @@ fn power_mode(ui: &mut Ui, row: &FeatureRow, busy: bool) -> Option<Request> {
                 let dot = match state.name {
                     "Quiet" => Color32::from_rgb(0x3D, 0x8B, 0xFF),
                     "Balance" => p.text,
-                    "GodMode" => Color32::from_rgb(0xB0, 0x5C, 0xFF),
+                    "Extreme" | "GodMode" => Color32::from_rgb(0xB0, 0x5C, 0xFF),
                     _ => Color32::from_rgb(0xF0, 0x4B, 0x4B),
                 };
                 let selected = row.current == Some(state);
@@ -216,149 +224,346 @@ fn feature_control(ui: &mut Ui, row: &FeatureRow) -> Option<&'static str> {
     chosen
 }
 
-/// `applied` is what the keyboard shows now; `state` is what is being edited.
+pub struct KeyboardStatus<'a> {
+    /// What the keyboard was last set to, as opposed to what is being edited.
+    pub applied: Option<&'a Lighting>,
+    /// Current colors of the running effect.
+    pub effect: Option<[rgb::Color; 4]>,
+    pub power_mode: Option<&'static State>,
+    pub has_temperature: bool,
+    pub app_running: bool,
+    pub busy: bool,
+}
+
+/// One of the choices at the top of the page.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Preset(rgb::Preset),
+    Effects,
+}
+
 pub fn keyboard(
     ui: &mut Ui,
-    state: Option<&mut rgb::State>,
-    applied: Option<&rgb::State>,
-    app_running: bool,
-    busy: bool,
+    lighting: Option<&mut Lighting>,
+    status: &KeyboardStatus,
 ) -> Option<Request> {
-    let mut request = None;
-    if let Some(state) = state {
-        ui.add_enabled_ui(!busy, |ui| {
-            card(ui, |ui| {
-                request = rgb_editor(ui, state, applied, app_running)
-            });
-        });
-    } else {
+    let Some(lighting) = lighting else {
         card(ui, |ui| {
             card_title(ui, "Backlight");
             muted(ui, "No 4-zone RGB keyboard found.");
         });
-    }
-    card(ui, |ui| {
-        card_title(ui, "More effects");
-        muted(
-            ui,
-            "Ambient light, ripple, disco, swipe and custom effects, from L5P-Keyboard-RGB by 4JX.",
-        );
-        ui.add_space(6.0);
-        let label = if app_running {
-            "Effects app is running"
-        } else {
-            "Open effects app"
-        };
-        if ui
-            .add_enabled(!app_running && !busy, egui::Button::new(label))
-            .clicked()
-        {
-            request = Some(Request::LaunchKeyboardApp);
-        }
+        return None;
+    };
+    let mut send = false;
+    let mut open_app = false;
+    ui.add_enabled_ui(!status.busy, |ui| {
+        card(ui, |ui| send |= backlight(ui, lighting, status));
+        card(ui, |ui| send |= match_power_mode(ui, lighting, status));
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let label = if status.app_running {
+                        "Effects app is running"
+                    } else {
+                        "Open effects app"
+                    };
+                    let button = egui::Button::new(label);
+                    open_app = ui.add_enabled(!status.app_running, button).clicked();
+                    ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(RichText::new("L5P-Keyboard-RGB").size(14.5));
+                        muted(
+                            ui,
+                            "The original effects app by 4JX, for custom effect files.",
+                        );
+                    });
+                });
+            });
+        });
     });
-    request
+    if open_app {
+        // The app takes over the keyboard, so do not start the effect again with this one.
+        return Some(Request::LaunchKeyboardApp);
+    }
+    send.then(|| Request::SetLighting(lighting.clone()))
 }
 
-/// Choosing a preset applies it at once; editing one waits for "Apply".
-fn rgb_editor(
-    ui: &mut Ui,
-    state: &mut rgb::State,
-    applied: Option<&rgb::State>,
-    app_running: bool,
-) -> Option<Request> {
+/// Returns true to send the lighting to the keyboard. Choosing something and changing an effect
+/// apply at once; editing a preset waits for "Apply".
+fn backlight(ui: &mut Ui, lighting: &mut Lighting, status: &KeyboardStatus) -> bool {
     let p = palette(ui);
-    let mut apply = false;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Backlight").font(semibold(15.0)));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let presets = rgb::Preset::ALL.map(|preset| {
-                let name = match preset.number() {
-                    0 => "Off".to_owned(),
-                    n => format!("Preset {n}"),
-                };
-                (preset, name)
-            });
-            if let Some(preset) = segmented(ui, presets, Some(state.selected_preset)) {
-                state.selected_preset = preset;
-                apply = true;
-            }
-        });
-    });
+    let mut send = false;
+    card_title(ui, "Backlight");
+    let sources = rgb::Preset::ALL
+        .map(|preset| match preset.number() {
+            0 => (Source::Preset(preset), "Off".to_owned()),
+            n => (Source::Preset(preset), format!("Preset {n}")),
+        })
+        .into_iter()
+        .chain([(Source::Effects, "Effects".to_owned())]);
+    let current = if lighting.settings.effect_on {
+        Source::Effects
+    } else {
+        Source::Preset(lighting.presets.selected_preset)
+    };
+    if let Some(source) = segmented(ui, sources, Some(current)) {
+        lighting.settings.effect_on = source == Source::Effects;
+        if let Source::Preset(preset) = source {
+            lighting.presets.selected_preset = preset;
+        }
+        send = true;
+    }
     ui.add_space(8.0);
 
-    if state.selected_preset == rgb::Preset::Off {
-        keyboard_preview(ui, None);
+    let power = status.power_mode.and_then(|m| power_mode_color(m.name));
+    if lighting.settings.effect_on {
+        send |= effect_editor(ui, lighting, status, power);
+    } else if lighting.presets.selected_preset == rgb::Preset::Off {
+        keyboard_preview(ui, None, false);
     } else {
-        let d = state.presets.entry(state.selected_preset).or_default();
-        keyboard_preview(ui, Some(d));
-        if d.effect.has_colors() {
-            zone_colors(ui, d);
-        }
-        ui.add_space(8.0);
-        egui::Grid::new("settings")
-            .min_col_width(88.0)
-            .show(ui, |ui| {
-                setting(ui, "Effect", |ui| {
-                    let name = |effect| rgb::Effect::ALL.iter().find(|(e, _)| *e == effect);
-                    ComboBox::from_id_salt("effect")
-                        .width(200.0)
-                        .selected_text(name(d.effect).map_or("", |(_, n)| n))
-                        .show_ui(ui, |ui| {
-                            for (effect, name) in rgb::Effect::ALL {
-                                ui.selectable_value(&mut d.effect, effect, name);
-                            }
-                        });
-                });
-                setting(ui, "Brightness", |ui| {
-                    let options = [
-                        (rgb::Brightness::Low, "Low".to_owned()),
-                        (rgb::Brightness::High, "High".to_owned()),
-                    ];
-                    if let Some(b) = segmented(ui, options, Some(d.brightness)) {
-                        d.brightness = b;
-                    }
-                });
-                if d.effect != rgb::Effect::Static {
-                    setting(ui, "Speed", |ui| {
-                        let options = rgb::Speed::ALL.map(|s| (s, format!("{s:?}")));
-                        if let Some(s) = segmented(ui, options, Some(d.speed)) {
-                            d.speed = s;
-                        }
-                    });
-                }
-            });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let changed = applied != Some(&*state);
-            // The effects app may have replaced these colors, so they can always be sent again.
-            ui.add_enabled_ui(changed || app_running, |ui| {
-                apply |= primary_button(ui, "Apply").clicked();
-            });
-            if changed {
-                muted(ui, "Changes are not on the keyboard yet.");
-            }
-        });
+        send |= preset_editor(ui, lighting, status, power);
     }
-    if app_running {
+    if status.app_running {
         ui.add_space(4.0);
         ui.colored_label(
             p.warning,
             "The effects app is running and may replace these colors.",
         );
     }
-    apply.then(|| Request::ApplyRgb(state.clone()))
+    send
+}
+
+fn preset_editor(
+    ui: &mut Ui,
+    lighting: &mut Lighting,
+    status: &KeyboardStatus,
+    power: Option<rgb::Color>,
+) -> bool {
+    let mut send = false;
+    let mut percent = lighting.percent();
+    let match_color = lighting.power_color(power);
+    let preset = lighting.presets.selected_preset;
+    let d = lighting.presets.presets.entry(preset).or_default();
+
+    let zones = match_color.map_or_else(
+        || d.zones_mut().map(|c| screen_color(*c)),
+        |c| [screen_color(c); 4],
+    );
+    let cycle = cycle(d.speed, ui.input(|i| i.time));
+    let effect = d.effect;
+    let color = |position| key_color(zones, effect, cycle, position);
+    let animated = effect != rgb::Effect::Static;
+    keyboard_preview(ui, Some((percent, &color)), animated);
+
+    if effect.has_colors() && match_color.is_none() {
+        zone_colors(ui, d.zones_mut());
+    }
+    ui.add_space(8.0);
+    settings_grid(ui, |ui| {
+        setting(ui, "Effect", |ui| {
+            let name = rgb::Effect::ALL.iter().find(|(e, _)| *e == d.effect);
+            ComboBox::from_id_salt("effect")
+                .width(200.0)
+                .selected_text(name.map_or("", |(_, n)| n))
+                .show_ui(ui, |ui| {
+                    for (effect, name) in rgb::Effect::ALL {
+                        ui.selectable_value(&mut d.effect, effect, name);
+                    }
+                });
+        });
+        setting(ui, "Brightness", |ui| {
+            if d.effect.has_colors() {
+                percent_slider(ui, &mut percent, 1);
+            } else {
+                // The keyboard makes these colors itself, so they cannot be darkened.
+                let levels = [rgb::Brightness::Low, rgb::Brightness::High]
+                    .map(|b| (b.percent(), format!("{}%", b.percent())));
+                percent = rgb::Brightness::for_percent(percent).0.percent();
+                if let Some(chosen) = segmented(ui, levels, Some(percent)) {
+                    percent = chosen;
+                }
+                muted(ui, "For other levels, use Effects.");
+            }
+        });
+        if d.effect != rgb::Effect::Static {
+            setting(ui, "Speed", |ui| {
+                let options = rgb::Speed::ALL.map(|s| (s, format!("{s:?}")));
+                if let Some(s) = segmented(ui, options, Some(d.speed)) {
+                    d.speed = s;
+                }
+            });
+        }
+    });
+    if percent != lighting.percent() {
+        lighting.set_percent(percent);
+    }
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let changed = status.applied != Some(&*lighting);
+        // The effects app may have replaced these colors, so they can always be sent again.
+        ui.add_enabled_ui(changed || status.app_running, |ui| {
+            send = primary_button(ui, "Apply").clicked();
+        });
+        if changed {
+            muted(ui, "Changes are not on the keyboard yet.");
+        }
+    });
+    send
+}
+
+fn effect_editor(
+    ui: &mut Ui,
+    lighting: &mut Lighting,
+    status: &KeyboardStatus,
+    power: Option<rgb::Color>,
+) -> bool {
+    let match_color = lighting.power_color(power);
+    let effect = &mut lighting.settings.effect;
+    let before = effect.clone();
+    let shown = status.effect.map(|zones| zones.map(screen_color));
+    let color = |position| shown.map_or(Color32::BLACK, |zones| zones[zone_at(position)]);
+    keyboard_preview(ui, Some((effect.percent, &color)), true);
+
+    if effect.kind.has_colors() && match_color.is_none() {
+        let [a, b, c, d] = &mut effect.colors;
+        zone_colors(ui, [a, b, c, d]);
+    }
+    ui.add_space(8.0);
+    let current = Kind::ALL.iter().find(|(k, ..)| *k == effect.kind);
+    settings_grid(ui, |ui| {
+        setting(ui, "Effect", |ui| {
+            ComboBox::from_id_salt("software effect")
+                .width(200.0)
+                .height(320.0)
+                .selected_text(current.map_or("", |(_, name, _)| name))
+                .show_ui(ui, |ui| {
+                    for (kind, name, _) in Kind::ALL {
+                        ui.selectable_value(&mut effect.kind, kind, name);
+                    }
+                });
+        });
+        setting(ui, "Brightness", |ui| {
+            percent_slider(ui, &mut effect.percent, 1);
+        });
+        if effect.kind.has_speed() {
+            setting(ui, "Speed", |ui| {
+                ui.add(egui::Slider::new(&mut effect.speed, 1..=effects::MAX_SPEED));
+            });
+        }
+        if effect.kind.has_direction() {
+            setting(ui, "Direction", |ui| {
+                let options = [(false, "Right".to_owned()), (true, "Left".to_owned())];
+                if let Some(to_left) = segmented(ui, options, Some(effect.to_left)) {
+                    effect.to_left = to_left;
+                }
+            });
+            setting(ui, "Style", |ui| {
+                let options = [
+                    ((false, false), "Move".to_owned()),
+                    ((true, false), "Fill".to_owned()),
+                    ((true, true), "Fill, then go dark".to_owned()),
+                ];
+                let current = (effect.fill, effect.fill && effect.gaps);
+                if let Some(chosen) = segmented(ui, options, Some(current)) {
+                    (effect.fill, effect.gaps) = chosen;
+                }
+            });
+        }
+        if effect.kind == Kind::AmbientLight {
+            setting(ui, "Vividness", |ui| {
+                percent_slider(ui, &mut effect.vividness, 0);
+            });
+        }
+    });
+    ui.add_space(2.0);
+    let about = current.map_or("", |(.., about)| about);
+    muted(
+        ui,
+        format!("{about} Effects play while this app is open, also when minimized."),
+    );
+    if effect.kind == Kind::Temperature && !status.has_temperature {
+        let warning = palette(ui).warning;
+        ui.colored_label(warning, "The CPU temperature needs administrator rights.");
+    }
+    *effect != before
+}
+
+/// Returns true when switched.
+fn match_power_mode(ui: &mut Ui, lighting: &mut Lighting, status: &KeyboardStatus) -> bool {
+    let on = lighting.settings.match_power_mode;
+    let mut clicked = false;
+    let size = vec2(ui.available_width(), 42.0);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        // It can always be switched off, but not on when the mode is unknown.
+        ui.add_enabled_ui(on || status.power_mode.is_some(), |ui| {
+            clicked = toggle(ui, on, "Match the power button");
+        });
+        if let Some(color) = status.power_mode.and_then(|m| power_mode_color(m.name)) {
+            let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            let border = palette(ui).border;
+            ui.painter()
+                .circle(rect.center(), 6.0, screen_color(color), (1.0, border));
+        }
+        ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new("Match the power button").size(14.5));
+            muted(ui, match_description(lighting, status.power_mode));
+        });
+    });
+    if clicked {
+        lighting.settings.match_power_mode = !on;
+    }
+    clicked
+}
+
+fn match_description(lighting: &Lighting, mode: Option<&State>) -> String {
+    let Some(mode) = mode else {
+        return "Reading the power mode needs administrator rights.".into();
+    };
+    if !lighting.settings.match_power_mode {
+        return "Blue in Quiet, white in Balance, red in Performance, purple in Custom.".into();
+    }
+    let preset = lighting.presets.selected_preset;
+    let uses_colors = if lighting.settings.effect_on {
+        lighting.settings.effect.kind.has_colors()
+    } else if preset == rgb::Preset::Off {
+        return "The backlight is off. Choose a preset or effect to see the color.".into();
+    } else {
+        let d = lighting.presets.presets.get(&preset);
+        d.is_none_or(|d| d.effect.has_colors())
+    };
+    if uses_colors {
+        format!("Using the color for {}.", mode.label)
+    } else {
+        "This effect has its own colors. Choose one with zone colors to see the power mode.".into()
+    }
+}
+
+fn settings_grid(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
+    egui::Grid::new("settings")
+        .min_col_width(88.0)
+        .show(ui, rows);
 }
 
 /// One row of the settings grid.
 fn setting(ui: &mut Ui, name: &str, control: impl FnOnce(&mut Ui)) {
     ui.label(name);
-    control(ui);
+    ui.horizontal(control);
     ui.end_row();
 }
 
-fn zone_colors(ui: &mut Ui, d: &mut rgb::Description) {
+fn percent_slider(ui: &mut Ui, percent: &mut u8, min: u8) {
+    ui.spacing_mut().slider_width = 200.0;
+    ui.add(egui::Slider::new(percent, min..=100).suffix("%"));
+}
+
+fn screen_color(c: rgb::Color) -> Color32 {
+    Color32::from_rgb(c.r, c.g, c.b)
+}
+
+fn zone_colors(ui: &mut Ui, mut zones: [&mut rgb::Color; 4]) {
     ui.columns(4, |cells| {
-        for (i, (ui, zone)) in cells.iter_mut().zip(d.zones_mut()).enumerate() {
+        for (i, (ui, zone)) in cells.iter_mut().zip(&mut zones).enumerate() {
             ui.vertical_centered(|ui| {
                 let mut color = [zone.r, zone.g, zone.b];
                 ui.spacing_mut().interact_size = vec2(56.0, 26.0);
@@ -370,8 +575,8 @@ fn zone_colors(ui: &mut Ui, d: &mut rgb::Description) {
         }
     });
     if ui.button("Use zone 1 for all").clicked() {
-        let first = d.zone1;
-        for zone in d.zones_mut() {
+        let first = *zones[0];
+        for zone in zones {
             *zone = first;
         }
     }
@@ -397,8 +602,9 @@ const ROWS: [&[f32]; 6] = [
     ],
 ];
 
-/// A drawing of the keyboard lit the way the preset will look.
-fn keyboard_preview(ui: &mut Ui, lighting: Option<&mut rgb::Description>) {
+/// A drawing of the keyboard. `lighting` is the brightness and the color at each position, from 0
+/// at the left edge to 1 at the right.
+fn keyboard_preview(ui: &mut Ui, lighting: Option<(u8, &dyn Fn(f32) -> Color32)>, animated: bool) {
     let p = palette(ui);
     let width = ui.available_width().min(720.0);
     let height = width * 0.31;
@@ -411,15 +617,7 @@ fn keyboard_preview(ui: &mut Ui, lighting: Option<&mut rgb::Description>) {
     let keys = rect.shrink(10.0);
     let (unit, row_height) = (keys.width() / 18.0, keys.height() / 6.0);
 
-    let time = ui.input(|i| i.time);
     let unlit = Color32::from_rgb(0x22, 0x25, 0x2D);
-    let animated = lighting
-        .as_ref()
-        .is_some_and(|d| d.effect != rgb::Effect::Static);
-    let light = lighting.map(|d| {
-        let zones = d.zones_mut().map(|c| Color32::from_rgb(c.r, c.g, c.b));
-        (zones, d.effect, d.speed, d.brightness)
-    });
     for (y, row) in ROWS.iter().enumerate() {
         let total: f32 = row.iter().sum();
         let mut x = 0.0;
@@ -432,15 +630,10 @@ fn keyboard_preview(ui: &mut Ui, lighting: Option<&mut rgb::Description>) {
             .shrink(1.5);
             let position = (x + key_width / 2.0) / 18.0;
             x += key_width;
-            let color = light.map_or(unlit, |(zones, effect, speed, brightness)| {
-                let level = match brightness {
-                    rgb::Brightness::Low => 0.6,
-                    rgb::Brightness::High => 1.0,
-                };
-                unlit.lerp_to_gamma(
-                    key_color(zones, effect, cycle(speed, time), position),
-                    level,
-                )
+            let color = lighting.map_or(unlit, |(percent, color)| {
+                // Eyes see half the light as more than half as bright.
+                let level = (f32::from(percent) / 100.0).powf(0.7);
+                unlit.lerp_to_gamma(color(position), level)
             });
             painter.rect_filled(key_rect, 3, color);
         }
@@ -464,9 +657,13 @@ fn cycle(speed: rgb::Speed, time: f64) -> f32 {
     (time / seconds).fract() as f32
 }
 
+fn zone_at(position: f32) -> usize {
+    ((position * 4.0) as usize).min(3)
+}
+
 /// `position` runs from 0 at the left edge of the keyboard to 1 at the right.
 fn key_color(zones: [Color32; 4], effect: rgb::Effect, cycle: f32, position: f32) -> Color32 {
-    let zone = zones[((position * 4.0) as usize).min(3)];
+    let zone = zones[zone_at(position)];
     let hue = |h: f32| Color32::from(egui::ecolor::Hsva::new(h.rem_euclid(1.0), 0.9, 1.0, 1.0));
     match effect {
         rgb::Effect::Static => zone,
