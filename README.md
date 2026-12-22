@@ -2,8 +2,8 @@
   <img height="128" src="assets/logo.png" alt="Lenovo Legion Toolkit Logo">
   
   # Lenovo Legion Toolkit
-
-  [![Latest Release](https://img.shields.io/github/v/release/LenovoLegionToolkit-Team/LenovoLegionToolkit?logo=github&logoColor=white&color=blue&label=version)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit/releases/latest)
+**not all of these are accurate**
+  [![Latest Release](https://img.shields.io/github/v/release/LenovoLegionToolkit-Team/LenovoLegionToolkit?logo=github&logoColor=white&color=blue&label=version)](https://github.com/dogartist8/LenovoLegionToolkit/releases/latest)
   [![Release Date](https://img.shields.io/github/release-date/LenovoLegionToolkit-Team/LenovoLegionToolkit?logo=github&logoColor=white&label=updated)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit/releases)
   [![Downloads](https://img.shields.io/github/downloads/LenovoLegionToolkit-Team/LenovoLegionToolkit/total?color=brightgreen)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit/releases)
   [![Stable](https://img.shields.io/github/actions/workflow/status/LenovoLegionToolkit-Team/LenovoLegionToolkit/build.yml?branch=master&logo=github&logoColor=white&label=stable)](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit/actions/workflows/build.yml)
