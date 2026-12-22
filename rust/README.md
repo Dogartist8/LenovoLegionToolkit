@@ -25,6 +25,14 @@ from this source tree. GitHub Actions builds all three programs.
 
 Most controls need administrator rights; the GUI offers to restart with them.
 
+To work on the interface without touching the hardware, run a debug build with sample data:
+
+```powershell
+$env:LLT_DEMO = "dark"; cargo run -p llt-gui
+```
+
+Use `light` for the light theme. Without it, the app follows the Windows setting.
+
 ## Status
 
 Ported: power mode, battery mode, night charge, always on USB, instant boot, flip to start

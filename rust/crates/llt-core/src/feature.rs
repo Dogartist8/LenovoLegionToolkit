@@ -265,6 +265,11 @@ impl Feature {
         }
     }
 
+    /// Every state, including those this machine lacks or that cannot be chosen.
+    pub fn all_states(&self) -> &'static [State] {
+        self.states
+    }
+
     /// States the user may choose on this machine.
     pub fn states(&self) -> Result<Vec<&'static State>> {
         let has_extreme =

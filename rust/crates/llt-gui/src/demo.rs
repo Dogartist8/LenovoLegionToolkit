@@ -1,0 +1,90 @@
+//! Sample data for working on the interface: set `LLT_DEMO` to `dark` or `light` in a debug build.
+//! Never touches the hardware.
+
+use std::sync::mpsc::{Receiver, Sender};
+
+use eframe::egui;
+use llt_core::{
+    battery::Battery,
+    feature::{self, State},
+    rgb,
+    sensors::{Fan, Reading},
+};
+
+use crate::worker::{Event, FeatureRow, Request};
+
+pub fn is_enabled() -> bool {
+    std::env::var_os("LLT_DEMO").is_some()
+}
+
+/// `LLT_DEMO=light` or `dark` overrides the Windows setting.
+pub fn apply_theme(ctx: &egui::Context) {
+    match std::env::var("LLT_DEMO").as_deref() {
+        Ok("light") => ctx.set_theme(egui::Theme::Light),
+        Ok("dark") => ctx.set_theme(egui::Theme::Dark),
+        _ => {}
+    }
+}
+
+pub fn run(requests: &Receiver<Request>, events: &Sender<Event>, repaint: impl Fn()) {
+    let send = |event| {
+        let _ = events.send(event);
+        repaint();
+    };
+    if let Ok(machine) = llt_core::machine::Machine::identity() {
+        send(Event::Machine(machine));
+    }
+    send(Event::Rgb(Some(rgb::State {
+        selected_preset: rgb::Preset::One,
+        ..Default::default()
+    })));
+    let fan = |name: &str, rpm, max_rpm| Fan {
+        name: name.into(),
+        rpm: Some(rpm),
+        max_rpm,
+    };
+    send(Event::Sensors(Reading {
+        cpu_temperature: Some(64),
+        gpu_temperature: Some(83),
+        motherboard_temperature: Some(41),
+        fans: vec![fan("CPU fan", 2600, Some(5400)), fan("GPU fan", 2300, None)],
+    }));
+    send(Event::Battery(Some(Battery {
+        on_ac: true,
+        percent: 72,
+        rate_mw: Some(38_400),
+        charge_mwh: 50_500,
+        full_charge_mwh: 70_200,
+        design_mwh: 80_000,
+        cycles: 208,
+        temperature_c: Some(31.4),
+        manufactured: Some((2024, 8, 19)),
+    })));
+
+    let mut current: Vec<&'static State> =
+        feature::ALL.iter().map(|f| &f.all_states()[1]).collect();
+    let rows = |current: &[&'static State]| {
+        let row = |(f, c): (&'static feature::Feature, &&'static State)| FeatureRow {
+            feature: f,
+            states: f
+                .all_states()
+                .iter()
+                .filter(|s| s.name != "GodMode")
+                .collect(),
+            current: Some(*c),
+        };
+        Event::Features(feature::ALL.iter().zip(current).map(row).collect())
+    };
+    send(rows(&current));
+    while let Ok(request) = requests.recv() {
+        if let Request::SetFeature(feature, name) = request {
+            let index = feature::ALL.iter().position(|f| f.name == feature.name);
+            let state = feature.all_states().iter().find(|s| s.name == name);
+            if let (Some(i), Some(state)) = (index, state) {
+                current[i] = state;
+            }
+            send(rows(&current));
+        }
+        send(Event::Done);
+    }
+}
